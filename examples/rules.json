@@ -1,0 +1,5 @@
+[
+  { "pattern": "exports/**", "category": "export", "safety": "review", "reason": "generated export — regenerate instead of storing" },
+  { "pattern": "**/*.screenrecording", "category": "recording", "safety": "review", "reason": "screen recording — check before reclaiming" },
+  { "pattern": "keep-forever/**", "category": "archive", "safety": "keep", "reason": "marked keep-forever by the owner" }
+]
