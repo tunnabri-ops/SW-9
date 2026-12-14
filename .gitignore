@@ -1,0 +1,7 @@
+node_modules/
+*.log
+plan.json
+snap*.json
+history.jsonl
+quarantine/
+.DS_Store

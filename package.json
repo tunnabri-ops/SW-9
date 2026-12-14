@@ -1,0 +1,15 @@
+{
+  "name": "sw-9",
+  "version": "1.0.0",
+  "description": "Find where your disk space went, plan a cleanup by safety level, and quarantine files instead of deleting them. Cross-platform, zero dependencies.",
+  "main": "src/sweep.js",
+  "bin": { "sw9": "src/cli.js" },
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/cli.js serve",
+    "demo": "node src/cli.js demo"
+  },
+  "keywords": ["disk-cleaner", "storage", "cleanup", "duplicates", "cli", "mcp", "zero-dependencies"],
+  "license": "MIT",
+  "engines": { "node": ">=18" }
+}
