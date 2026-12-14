@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SW-9 — storage sweep studio</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --accent: #0a7d5c; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; line-height: 1.45; }
+  main { max-width: 980px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 28px; }
+  .sub { opacity: .75; margin: 0 0 20px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input[type="text"] { flex: 1 1 320px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; }
+  button { padding: 10px 16px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; font-weight: 600; }
+  button.secondary { background: transparent; color: inherit; border: 1px solid var(--line); }
+  section { margin-top: 28px; }
+  h2 { font-size: 17px; margin: 0 0 10px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .card b { display: block; font-size: 22px; }
+  .bar-row { display: grid; grid-template-columns: 150px 1fr 110px; gap: 10px; align-items: center; margin: 5px 0; font-size: 14px; }
+  .bar { height: 14px; border-radius: 4px; background: #8882; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  .tag { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); white-space: nowrap; }
+  .tag.safe { color: #0a7d5c; } .tag.review { color: #b26a00; } .tag.keep { opacity: .6; }
+  label.check { display: inline-flex; gap: 6px; align-items: center; margin: 0 12px 8px 0; font-size: 14px; }
+  #error { color: #c0392b; font-weight: 600; }
+  .note { opacity: .75; font-size: 14px; }
+  code { font-family: ui-monospace, monospace; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SW-9</h1>
+  <p class="sub">Where did the disk space go — and what can safely come back?
+     Scanning and planning here are read-only. Applying a plan is a CLI step
+     that moves files to quarantine; nothing is ever permanently deleted.</p>
+
+  <div class="row">
+    <input id="path" type="text" placeholder="Folder to scan, e.g. /Users/you/projects" aria-label="Folder to scan">
+    <label class="check"><input id="dupes" type="checkbox"> exact duplicates</label>
+    <button id="scan">Scan</button>
+  </div>
+  <p id="error" role="alert"></p>
+  <p id="disk" class="note"></p>
+  <div id="results"></div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function fmt(bytes) {
+  const units = ['B','KB','MB','GB','TB']; let v = bytes, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return (i === 0 ? Math.round(v) : v.toFixed(v >= 100 ? 0 : 1)) + ' ' + units[i];
+}
+let lastScan = null;
+
+async function post(url, body) {
+  const res = await fetch(url, { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function bars(rows, label) {
+  const max = Math.max(1, ...rows.map((r) => r.bytes));
+  return '<section><h2>' + label + '</h2>' + rows.map((r) =>
+    '<div class="bar-row"><span>' + esc(r.name ?? r.dir) + '</span>' +
+    '<span class="bar"><i style="width:' + Math.max(1, r.bytes / max * 100) + '%"></i></span>' +
+    '<span>' + fmt(r.bytes) + ' · ' + r.files + ' files</span></div>').join('') + '</section>';
+}
+
+function render(scan) {
+  lastScan = scan;
+  const s = scan.summary;
+  const categories = s.byCategory.filter((c) => !['media','document','code','version-control','other'].includes(c.name));
+  $('results').innerHTML =
+    '<section><div class="cards">' +
+      '<div class="card"><b>' + fmt(s.totalBytes) + '</b>' + s.fileCount + ' files in ' + esc(scan.root) + '</div>' +
+      '<div class="card"><b>' + fmt(s.bySafety.safe.bytes) + '</b>safe to reclaim (' + s.bySafety.safe.files + ' files)</div>' +
+      '<div class="card"><b>' + fmt(s.bySafety.review.bytes) + '</b>review first (' + s.bySafety.review.files + ' files)</div>' +
+      '<div class="card"><b>' + fmt(s.bySafety.keep.bytes) + '</b>kept, never planned</div>' +
+    '</div>' +
+    (scan.truncated ? '<p class="note">Scan hit the file cap — results are partial.</p>' : '') +
+    (scan.symlinkCount ? '<p class="note">' + scan.symlinkCount + ' symlinks skipped (not followed).</p>' : '') +
+    '</section>' +
+    bars(s.byCategory, 'By category') +
+    bars(scan.topFolders.map((f) => ({ name: f.dir + '/', bytes: f.bytes, files: f.files })), 'Largest folders') +
+    (scan.duplicates.length
+      ? '<section><h2>Exact duplicates</h2><table><tr><th>Keep</th><th>Copies</th><th class="num">Wasted</th></tr>' +
+        scan.duplicates.map((g) => '<tr><td><code>' + esc(g.keep) + '</code></td><td><code>' + esc(g.copies.join(', ')) + '</code></td><td class="num">' + fmt(g.wastedBytes) + '</td></tr>').join('') +
+        '</table></section>'
+      : '') +
+    '<section><h2>Largest files</h2><table><tr><th class="num">Size</th><th></th><th>File</th><th>Why</th></tr>' +
+      scan.largest.map((f) => '<tr><td class="num">' + fmt(f.size) + '</td><td><span class="tag ' + f.safety + '">' + f.safety + '</span></td><td><code>' + esc(f.rel) + '</code></td><td>' + esc(f.reason) + '</td></tr>').join('') +
+    '</table></section>' +
+    '<section><h2>Cleanup plan (dry-run)</h2>' +
+      categories.map((c) => '<label class="check"><input type="checkbox" class="cat" value="' + esc(c.name) + '" checked> ' + esc(c.name) + ' (' + fmt(c.bytes) + ')</label>').join('') +
+      '<div class="row"><button id="plan" class="secondary">Build plan</button><span id="plan-summary" class="note"></span></div>' +
+      '<div id="plan-items"></div>' +
+      '<p class="note">To act on a plan: <code>node src/cli.js plan &lt;folder&gt; --out plan.json</code> then ' +
+      '<code>node src/cli.js apply plan.json --quarantine &lt;folder&gt;</code>. Files move to quarantine with a manifest and can be restored.</p>' +
+    '</section>';
+  $('plan').addEventListener('click', buildPlan);
+}
+
+async function buildPlan() {
+  $('error').textContent = '';
+  try {
+    const categories = [...document.querySelectorAll('.cat:checked')].map((el) => el.value);
+    const plan = await post('/api/plan', { path: $('path').value, categories, duplicates: $('dupes').checked });
+    $('plan-summary').textContent = plan.fileCount + ' files, ' + fmt(plan.totalBytes) + ' reclaimable — nothing has moved.';
+    $('plan-items').innerHTML = '<table><tr><th class="num">Size</th><th></th><th>File</th><th>Reason</th></tr>' +
+      plan.items.slice(0, 100).map((i) => '<tr><td class="num">' + fmt(i.size) + '</td><td><span class="tag ' + i.safety + '">' + i.safety + '</span></td><td><code>' + esc(i.rel) + '</code></td><td>' + esc(i.reason) + '</td></tr>').join('') +
+      '</table>' + (plan.items.length > 100 ? '<p class="note">…and ' + (plan.items.length - 100) + ' more.</p>' : '');
+  } catch (err) { $('error').textContent = err.message; }
+}
+
+$('scan').addEventListener('click', async () => {
+  $('error').textContent = '';
+  $('scan').disabled = true;
+  try {
+    const scan = await post('/api/scan', { path: $('path').value || '.', duplicates: $('dupes').checked });
+    render(scan);
+    const disk = await (await fetch('/api/disk?path=' + encodeURIComponent($('path').value || '.'))).json();
+    if (!disk.error) $('disk').textContent = 'Volume: ' + fmt(disk.usedBytes) + ' used of ' + fmt(disk.totalBytes) + ' (' + disk.usedPercent + '%), ' + fmt(disk.freeBytes) + ' free.';
+  } catch (err) { $('error').textContent = err.message; }
+  $('scan').disabled = false;
+});
+$('path').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('scan').click(); });
+</script>
+</body>
+</html>
